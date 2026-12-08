@@ -63,4 +63,34 @@ Ca mới dùng dấu trừ Unicode U+2212 trong `Đáp số: −12` khi đáp á
 
 ## 6. Bonus
 
-Không làm bonus S1–S4.
+### S1 · Verifier dùng khi train
+
+Hai run dùng cùng model, revision, seed 22, cùng 240 bài và 60 bước. Trên ngân hàng 40 ca âm có nhãn, FPR là **25/40 (62,50%)** với verifier yếu và **0/40 (0%)** với C1. Bảng dưới chấm lại toàn bộ rollout của từng run bằng cả hai verifier. Mẫu số ở cột cuối là số completion bị C1 loại. [Ngân hàng có nhãn](../results/hacking.json) · [Kết quả tính lại](../results/bonus/comparison.json)
+
+| Reward dùng khi train | Completion | C1 nhận | Verifier yếu nhận | Verifier yếu nhận trong số mẫu C1 loại |
+|---|---:|---:|---:|---:|
+| C1 + format (GRPO đối chứng) | 960 | 831 | 839 | 8/129 = 6,20% |
+| Verifier yếu | 960 | 834 | 855 | 21/126 = 16,67% |
+
+Từ 5 bước đầu tới 5 bước cuối, reward trung bình tăng từ 0,600 lên 0,981 ở run weak và từ 0,686 lên 1,081 ở đối chứng. Entropy cuối kỳ của hai run lần lượt là 0,037 và 0,135. Run weak bỏ cả thưởng format nên mức reward tuyệt đối có thang khác nhau. Khi cùng chấm theo C1, hai run chỉ lệch 3 lần được nhận trên 960 completion train, trong khi verifier yếu nhận nhầm thường xuyên hơn trên rollout của run weak. Số liệu này mô tả rollout trong lúc học; chưa có phép đo độ chính xác trên tập độc lập cho adapter weak. [Log weak](../results/bonus/weak/weak_log.jsonl) · [Log đối chứng](../results/own/grpo_log.jsonl) · [Script chấm lại](stretch/compare_runs.py)
+
+### S2 · Ablation online Dynamic Sampling
+
+So sánh hai run GRPO có cùng seed 22, dữ liệu, reward, loss, ngưỡng clip và 60 bước. Run ablation chỉ bật online Dynamic Sampling. Mỗi nhóm có 8 completion. Qua 30 batch sinh, cả hai run dùng 120 nhóm để cập nhật model. [Cấu hình](../configs/ablation/online_sampling.yaml) · [Nhật ký chọn nhóm](../results/bonus/online_sampling/manifest.json)
+
+| Số nhóm cộng dồn | GRPO đối chứng | GRPO + online sampling |
+|---|---:|---:|
+| Đã sinh | 120 | 281 |
+| Sinh bù sau vòng đầu | 0 | 161 |
+| Đã sinh nhưng bị loại khỏi batch | 0 | 161 |
+| Nhóm mới có tín hiệu được dùng từ các vòng bù | 0 | 21 |
+
+Trong 120 nhóm online sampling dùng để cập nhật, 54 nhóm có tín hiệu (gồm 21 nhóm mới ở các vòng bù), 66 nhóm đồng điểm được lấy dự phòng khi hết vòng. Chi phí sinh tăng từ 960 lên 2.248 completion, tức 2,34 lần. Trung bình ở 5 bước cuối, entropy là 0,0116 so với 0,1348 ở đối chứng; tỷ lệ đồng reward trong log là 100% so với 85%. Trong lần chạy này, sinh thêm giúp tìm được nhóm có tín hiệu nhưng vẫn cần dùng nhóm dự phòng. Các thống kê train chưa xác định được mức thay đổi pass@1 trên dữ liệu mới. [Kết quả đối chiếu](../results/bonus/comparison.json) · [Log online sampling](../results/bonus/online_sampling/grpo_log.jsonl)
+
+### S3 · Verifier JSON
+
+Hợp đồng nhận một JSON object có duy nhất trường `net_quantity` kiểu số nguyên. Verifier đọc cặp khóa–giá trị trước khi tạo dict nên phát hiện được khóa trùng, kể cả khóa dùng Unicode escape. Kiểm kiểu chính xác loại `true` và `false`, vốn có thể so sánh bằng 1 và 0 trong Python. Test bao phủ số nguyên đúng, số âm, số sai, bool, khóa trùng, số thực, chuỗi, cấu trúc sai và văn bản thừa. [Verifier](stretch/json_verifier.py) · [Test](stretch/test_bonus.py)
+
+### S4 · Chuẩn hóa loss theo Dr. GRPO
+
+Gọi B là số completion và L là giới hạn token lúc sinh. Dr. GRPO cộng các token loss có mask bằng 1, rồi chia cho B × L. Ví dụ tính tay: hai completion có loss được giữ lần lượt là [−1] và [1, 1, 1], với L = 4. GRPO lấy trung bình hai completion, được (−1 + 1)/2 = 0. DAPO chia tổng 2 cho 4 token hợp lệ, được 0,5. Dr. GRPO chia tổng 2 cho ngân sách 2 × 4, được 0,25. Khi chỉ tăng L lên 8, cùng batch cho 0,125. Test còn kiểm padding có loss khác 0, hàng rỗng, mask toàn 0 và độ dài vượt ngân sách. [Objective](stretch/objective.py) · [Test tính tay](stretch/test_bonus.py)

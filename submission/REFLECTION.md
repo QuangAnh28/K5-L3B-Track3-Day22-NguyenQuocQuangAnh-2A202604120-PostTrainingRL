@@ -14,4 +14,6 @@
 
 **7. Chọn RLVR, SFT hay DPO theo tín hiệu nào?** Với đối soát tồn kho có sổ giao dịch và đáp số tính lại được, RLVR dùng bộ kiểm số học làm reward cho nhiều lời giải. Với quy trình lập phiếu có bản mẫu chuyên gia đã duyệt, SFT học trực tiếp từ cặp yêu cầu và câu trả lời mẫu. Với hai bản giải thích đều đúng nhưng nhân viên kho ưu tiên bản dễ hiểu hơn, DPO học từ cặp được chọn và bị loại cho cùng yêu cầu.
 
-**Khai báo AI.** OpenAI Codex đã đọc yêu cầu, chuẩn bị môi trường, triển khai phần CPU, viết ca hồi quy, soạn báo cáo và bản phản tư, chạy test và đối chiếu số liệu với tệp kết quả. Các ví dụ tính tay và giả định cỡ mẫu ở trên là minh họa lý thuyết. Run GPU do học viên cung cấp qua t3d22-dev.zip và t3d22-heldout.zip. Codex kiểm tra run, chấm lại trace và dev, tổng hợp log và chọn ngưỡng trước held-out. Sau khi nhận completion held-out, Codex chấm lại, đối chiếu ngưỡng, phân tích lỗi và tổng hợp quyết định cuối.
+## Khai báo sử dụng AI
+
+Sử dụng Codex để đọc yêu cầu lab, giải thích lỗi khi chạy trên Colab và gợi ý ca kiểm thử. Dùng Codex để gợi ý mã và kiểm tra kết quả test phần CPU, gợi ý cách làm notebook GPU và kiểm tra kết quả.
