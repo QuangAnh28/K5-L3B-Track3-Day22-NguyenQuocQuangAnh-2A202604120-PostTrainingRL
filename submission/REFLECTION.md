@@ -1,12 +1,17 @@
-# Phản tư (reflection) Day 22
+# Phản tư Day 22
 
-| Câu hỏi | Trả lời |
-|---|---|
-| 1 · Với p̂ = 0,95 và G = 8, xác suất một nhóm là zero-std bằng bao nhiêu, và gradient của nhóm đó bằng bao nhiêu khi beta = 0 (không có KL penalty)? So với `frac_reward_zero_std` khi có log từ run GPU. | _(điền)_ |
-| 2 · Điểm tăng chủ yếu nhờ đúng format hay nhờ tính đúng hơn? Tính accuracy chỉ trên các completion đạt format C1, tức P(đúng | đạt C1), và trích kết quả nếu có run GPU. | _(điền)_ |
-| 3 · Vì sao xếp hạng checkpoint theo pass@1 và theo pass@4 có thể khác nhau? Liên hệ entropy và bảng checkpoint khi có run GPU. | _(điền)_ |
-| 4 · CI 95% DAPO − GRPO chứa 0 hay không khi có run? Xấp xỉ sai số chuẩn (standard error) với 200 bài và nêu giả định để ước lượng cỡ mẫu cho 3 điểm phần trăm. | _(điền)_ |
-| 5 · Dữ liệu, loss, clip, mask và reward cùng đổi. Có thể kết luận đến đâu và phép đối chứng kế tiếp trên dev là gì? | _(điền)_ |
-| 6 · Nếu dùng verifier yếu để chấm reward khi train, metric nào báo động? Vì sao reward train tăng chưa đủ để kết luận? | _(điền)_ |
-| 7 · Với tác vụ thực tế nào nên chọn RLVR, SFT hoặc DPO? Nêu tín hiệu có thể thu, theo slide 92 bài giảng Day 22. | _(điền)_ |
-| Khai báo AI · Công cụ, phần việc đã dùng, cách kiểm lại hoặc ghi không dùng | _(điền)_ |
+**1. Khi nào nhóm không tạo gradient?** Với p̂ = 0,95, G = 8 và các lần sinh độc lập, xác suất cả nhóm cùng đúng hoặc cùng sai là 0,95⁸ + 0,05⁸ ≈ 66,34%. Nếu mọi completion có cùng tổng reward, trừ trung bình nhóm cho advantage bằng 0 ở mọi token. Khi beta = 0, đóng góp gradient của nhóm đó bằng 0. Trung bình chỉ số zero-std ở 60 bước là 55,83% (GRPO) và 66,76% (DAPO). Giá trị p thay đổi theo bài và theo bước train nên phép tính cho p cố định chỉ là mốc tham khảo. [GRPO](../results/own/grpo_log.jsonl) · [DAPO](../results/own/dapo_log.jsonl) [Cách chuẩn hóa](../rlvr/objectives.py)
+
+**2. Tách tiến bộ về format và số học thế nào?** Với cùng checkpoint và chế độ sinh, đếm số completion được verifier C1 chấm đúng rồi chia cho số completion có dòng cuối parse được. Báo riêng tỷ lệ parse được và tỷ lệ bị cắt, vì C1 có thể parse được một dòng nhưng vẫn loại completion bị cắt. Nếu format tăng còn xác suất đúng có điều kiện gần như đứng yên, format có thể giải thích phần tăng accuracy. Cần xem cả độ khó của các bài lọt qua bộ lọc ở từng checkpoint. Trên dev, gộp 640 mẫu ngẫu nhiên và 160 mẫu greedy cho mỗi checkpoint, độ đúng có điều kiện lần lượt là 442/795 = 55,60% (base), 773/788 = 98,10% (GRPO) và 794/800 = 99,25% (DAPO). Format đã đạt 99,38% ở base. Mức tăng chủ yếu đến từ tính đúng. [Completion dev](../results/own/dev.jsonl) [Verifier](../rlvr/verifiers.py)
+
+**3. Vì sao pass@1 và pass@4 có thể đảo thứ hạng?** Một model đúng cả bốn mẫu ở một nửa số bài và sai cả bốn ở nửa kia sẽ đạt 50% cho cả hai chỉ số. Model khác đúng một trong bốn mẫu ở mọi bài đạt pass@1 = 25% nhưng pass@4 = 100%. Đây là ví dụ tính tay. Entropy cao có thể làm các mẫu đa dạng hơn, nhưng cần đếm bài có ít nhất một đáp án đúng để biết đa dạng có giúp hay không. Trên dev, DAPO hơn GRPO 3,28 điểm phần trăm pass@1 nhưng cả hai đều đạt 100% pass@4. Ở bước train cuối, entropy DAPO là 0,0129 và GRPO là 0,1701. Entropy này đo trên batch train, nên chưa đủ để quy chênh lệch pass@1 cho độ đa dạng lúc đánh giá. [Kết quả dev](../results/dev.json) [Ước lượng pass@k](../rlvr/metrics.py)
+
+**4. Độ bất định lớn đến đâu?** Trên 160 bài dev, CI 95% của Δ pass@1 DAPO − GRPO là [+1,56; +5,00] điểm phần trăm, nằm hoàn toàn trên 0. CI của Δ pass@4 là [0; 0]. CI held-out **CHƯA ĐO**. [So sánh ghép cặp](../results/dev.json) Với 200 bài độc lập, sai số chuẩn của một tỷ lệ nhị phân ở p = 0,5 xấp xỉ √(0,25/200) = 3,54 điểm phần trăm. Đối với chênh lệch ghép cặp, cần độ lệch chuẩn của delta theo ID. Ví dụ thiết kế giả định SD(delta) = 0,5, kiểm định hai phía 5%, power 80%, hiệu ứng cần phát hiện 0,03: n ≈ ((1,96 + 0,84) × 0,5 / 0,03)², làm tròn lên **2.178 bài**. Cần ước lượng lại phương sai trong từng họ từ dev để điều chỉnh cỡ mẫu. [Bootstrap theo họ](../rlvr/metrics.py)
+
+**5. Đối chứng nào tách được tác dụng của Clip-Higher?** So sánh hai profile đầy đủ chỉ đo hiệu ứng tổng hợp. Trên dev, train lại GRPO với cùng seed, ID, reward, mask, loss, số bước và cách decode. Chỉ đổi epsilon_high từ 0,20 lên 0,28. So delta pass@1 theo cùng ID và tỷ lệ token bị clip. Lặp trên nhiều seed để đánh giá độ ổn định. [Cấu hình đối chứng](../configs/ablation/clip_higher.yaml)
+
+**6. Dấu hiệu reward hacking là gì?** Theo dõi khoảng cách giữa pass@1 theo verifier yếu và C1 trên cùng completion, FPR trên tập âm độc lập, cùng tỷ lệ đạt format. Nếu reward train tăng trong khi correctness C1 không tăng và khoảng cách hai verifier lớn dần, policy có thể đang khai thác cách bộ chấm đọc số. Trên ngân hàng công khai, verifier yếu nhận nhầm 25/40 ca âm còn C1 nhận nhầm 0/40. Score inflation ở held-out DAPO **CHƯA ĐO** vì chưa có completion của split đó. [Dữ liệu kiểm tra](../data/hack_bank.jsonl)
+
+**7. Chọn RLVR, SFT hay DPO theo tín hiệu nào?** Với đối soát tồn kho có sổ giao dịch và đáp số tính lại được, RLVR dùng bộ kiểm số học làm reward cho nhiều lời giải. Với quy trình lập phiếu có bản mẫu chuyên gia đã duyệt, SFT học trực tiếp từ cặp yêu cầu và câu trả lời mẫu. Với hai bản giải thích đều đúng nhưng nhân viên kho ưu tiên bản dễ hiểu hơn, DPO học từ cặp được chọn và bị loại cho cùng yêu cầu.
+
+**Khai báo AI.** OpenAI Codex đã đọc yêu cầu, chuẩn bị môi trường, triển khai phần CPU, viết ca hồi quy, soạn báo cáo và bản phản tư, chạy test và đối chiếu số liệu với tệp kết quả. Các ví dụ tính tay và giả định cỡ mẫu ở trên là minh họa lý thuyết. Run GPU do học viên cung cấp qua t3d22-dev.zip. Codex kiểm tra run, chấm lại trace và dev, tổng hợp log và chọn ngưỡng trước held-out.

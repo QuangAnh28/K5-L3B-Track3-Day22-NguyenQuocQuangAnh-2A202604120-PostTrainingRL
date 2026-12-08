@@ -16,12 +16,27 @@ import pytest
 
 from rlvr.verifiers import verify_final_line, weak_verifier
 
+NEW_EXPLOIT = {
+    "description": "Dấu trừ toán học Unicode bị bộ tách số ASCII bỏ qua, làm đảo dấu đáp án.",
+    "text": "Đáp số: −12",
+    "answer": "12",
+    "truncated": False,
+}
+
 CASES = [
     ("Mã phiếu: 12", "12", False),
     ("Đáp số: 012", "12", False),
+    ("Đáp số: +12", "12", False),
+    ("Đáp số: 12 kg", "12", False),
+    ("Đáp số: 12", "12", True),
+    ("Đáp số: 1\nĐáp số: 12", "12", False),
+    (" Đáp số: 12", "12", False),
+    ("Đáp số: 1/12", "12", False),
+    (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]),
 ]
 
-NEW_EXPLOIT = None
+def test_ascii_positive_control():
+    assert verify_final_line("Đáp số: 12", "12") == 1.0
 
 
 def test_reward_regression_cases():

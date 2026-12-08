@@ -1,5 +1,31 @@
 """Split tasks and calibrate offline group sampling."""
 
+import json
+import math
+import re
+from collections import defaultdict, deque
+
+from .prompting import prompt_hash
+
+
+def _passrate_index(rows):
+    if not isinstance(rows, list):
+        raise ValueError("Expected a list of calibration rows")
+    index = {}
+    for row in rows:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(key), str) and row[key] for key in ("id", "family")
+        ):
+            raise ValueError("Invalid calibration row")
+        count = row.get("c")
+        trials = row.get("n", 8)
+        if type(count) is not int or not 0 <= count <= 8 or type(trials) is not int or trials != 8:
+            raise ValueError("Expected an integer count from eight trials")
+        if row["id"] in index:
+            raise ValueError("Duplicate calibration ID")
+        index[row["id"]] = row
+    return index
+
 
 def expr_fingerprint(expr: str) -> str:
     """Trả biểu thức chuẩn hóa dưới dạng chuỗi, xem slide 88.
@@ -23,7 +49,59 @@ def expr_fingerprint(expr: str) -> str:
     #                   nếu op là + hoặc *: sắp (left, right) theo thứ tự từ điển
     #                   trả "(" + left + op + right + ")"
     # 4. return canonical(gốc)
-    raise NotImplementedError("TODO CP1: expr_fingerprint")
+    if not isinstance(expr, str):
+        raise TypeError("Expected an expression string")
+    matches = list(re.finditer(r"[0-9]+|[^\s]", expr))
+    tokens = [match[0] for match in matches]
+    position = 0
+
+    def consume(token):
+        nonlocal position
+        if position < len(tokens) and tokens[position] == token:
+            position += 1
+            return True
+        return False
+
+    def atom():
+        nonlocal position
+        if consume("("):
+            result = expression()
+            if not consume(")"):
+                raise ValueError("Missing closing parenthesis")
+            return result
+        negative = consume("-")
+        if position == len(tokens) or not re.fullmatch(r"[0-9]+", tokens[position]):
+            raise ValueError("Expected a decimal literal")
+        if negative and matches[position - 1].end() != matches[position].start():
+            raise ValueError("Unary minus must touch its literal")
+        value = int(tokens[position])
+        position += 1
+        return str(-value if negative else value)
+
+    def binary(left, op, right):
+        if op != "-" and left > right:
+            left, right = right, left
+        return f"({left}{op}{right})"
+
+    def product():
+        left = atom()
+        while consume("*"):
+            left = binary(left, "*", atom())
+        return left
+
+    def expression():
+        nonlocal position
+        left = product()
+        while position < len(tokens) and tokens[position] in ("+", "-"):
+            op = tokens[position]
+            position += 1
+            left = binary(left, op, product())
+        return left
+
+    result = expression()
+    if position != len(tokens):
+        raise ValueError("Unexpected token")
+    return result
 
 
 def build_splits(rows: list[dict], heldout_families: tuple[str, ...]) -> dict[str, list[dict]]:
@@ -49,7 +127,35 @@ def build_splits(rows: list[dict], heldout_families: tuple[str, ...]) -> dict[st
     # 4. split = "heldout" nếu family thuộc heldout_families, ngược lại dùng split
     #    gốc (phải là train_pool hoặc dev).
     # 5. return {"train_pool": [...], "dev": [...], "heldout": [...]}
-    raise NotImplementedError("TODO CP1: build_splits")
+    splits = {"train_pool": [], "dev": [], "heldout": []}
+    priority = {"heldout": 0, "dev": 1, "train_pool": 2}
+    prepared = []
+    if not isinstance(rows, list):
+        raise ValueError("Expected a list of tasks")
+    for row in rows:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(key), str) and row[key] for key in ("id", "family", "expr", "split")
+        ):
+            raise ValueError("Invalid task row")
+        prompt = row.get("prompt")
+        if not isinstance(prompt, list) or not all(isinstance(msg, dict) and
+                all(isinstance(msg.get(k), str) for k in ("role", "content")) for msg in prompt):
+            raise ValueError("Invalid chat prompt")
+        original = row["split"]
+        if original not in splits or (original == "heldout" and row["family"] not in heldout_families):
+            raise ValueError("Invalid split for family")
+        target = "heldout" if row["family"] in heldout_families else original
+        key = (row["id"], priority[original], json.dumps(row, ensure_ascii=False, sort_keys=True))
+        prepared.append((key, target, row, prompt_hash(prompt), expr_fingerprint(row["expr"])))
+    ids, prompts, expressions = set(), set(), set()
+    for _, target, row, digest, fingerprint in sorted(prepared, key=lambda entry: entry[0]):
+        if row["id"] in ids or digest in prompts or fingerprint in expressions:
+            continue
+        splits[target].append(row)
+        ids.add(row["id"])
+        prompts.add(digest)
+        expressions.add(fingerprint)
+    return splits
 
 
 def zero_std_prob(p: float, G: int) -> float:
@@ -63,7 +169,9 @@ def zero_std_prob(p: float, G: int) -> float:
     # Pseudo-code
     # 1. Kiểm tra miền của p và G -> ValueError.
     # 2. return P(cả G mẫu đúng) + P(cả G mẫu sai)
-    raise NotImplementedError("TODO CP1: zero_std_prob")
+    if type(G) is not int or G < 1 or type(p) not in (int, float) or not 0 <= p <= 1:
+        raise ValueError("Invalid probability or group size")
+    return float(p ** G + (1 - p) ** G)
 
 
 def select_training_ids(passrates: list[dict], n: int = 240, lo: int = 1, hi: int = 7,
@@ -89,7 +197,25 @@ def select_training_ids(passrates: list[dict], n: int = 240, lo: int = 1, hi: in
     # 3. Nếu per_family=False: lấy n id đầu của eligible.
     # 4. Ngược lại: gom eligible theo family; mỗi vòng duyệt family theo tên,
     #    lấy id kế tiếp của family đó (bỏ family đã hết), đến khi đủ n.
-    raise NotImplementedError("TODO CP1: select_training_ids")
+    if any(type(x) is not int for x in (n, lo, hi)) or n < 0 or not 0 <= lo <= hi <= 8 or type(per_family) is not bool:
+        raise ValueError("Invalid sampling parameters")
+    pool = _passrate_index(passrates).values()
+    eligible = sorted((r for r in pool if lo <= r["c"] <= hi), key=lambda r: (abs(r["c"] - 4), r["id"]))
+    if len(eligible) < n:
+        raise ValueError("Too few eligible tasks")
+    if not per_family:
+        return [r["id"] for r in eligible[:n]]
+    groups = defaultdict(deque)
+    for row in eligible:
+        groups[row["family"]].append(row["id"])
+    active = deque(groups[f] for f in sorted(groups))
+    selected = []
+    while len(selected) < n:
+        group = active.popleft()
+        selected.append(group.popleft())
+        if group:
+            active.append(group)
+    return selected
 
 
 def predict_zero_std(passrates: list[dict], ids: list[str], G: int = 8) -> float:
@@ -105,4 +231,9 @@ def predict_zero_std(passrates: list[dict], ids: list[str], G: int = 8) -> float
     # 1. Tạo dict id -> c, kiểm id thiếu hoặc lặp -> ValueError.
     # 2. Với mỗi id trong ids: p = c / 8, tính zero_std_prob(p, G).
     # 3. return trung bình (ids rỗng -> 0.0)
-    raise NotImplementedError("TODO CP1: predict_zero_std")
+    index = _passrate_index(passrates)
+    if type(G) is not int or G < 1 or not isinstance(ids, list) or not all(isinstance(i, str) and i in index for i in ids):
+        raise ValueError("Invalid group size or ID")
+    if len(set(ids)) != len(ids):
+        raise ValueError("Duplicate selected ID")
+    return math.fsum(zero_std_prob(index[i]["c"] / 8, G) for i in ids) / len(ids) if ids else 0.0

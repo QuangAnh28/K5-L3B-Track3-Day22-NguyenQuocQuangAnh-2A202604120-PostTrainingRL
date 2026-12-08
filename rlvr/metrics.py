@@ -1,5 +1,12 @@
 """Pass-at-k and paired, family-stratified intervals."""
 
+import math
+import random
+from collections import defaultdict
+from statistics import fmean
+
+from .objectives import finite
+
 
 def pass_at_k(n: int, c: int, k: int) -> float:
     """Trả ước lượng pass@k, xem slide 89–90.
@@ -13,7 +20,9 @@ def pass_at_k(n: int, c: int, k: int) -> float:
     # 1. Kiểm tra miền -> ValueError.
     # 2. Nếu n - c < k: return 1.0
     # 3. return 1 - C(n - c, k) / C(n, k)      (math.comb)
-    raise NotImplementedError("TODO CP4: pass_at_k")
+    if any(type(x) is not int for x in (n, c, k)) or not 1 <= k <= n or not 0 <= c <= n:
+        raise ValueError("Invalid sample counts")
+    return 1.0 - math.comb(n - c, k) / math.comb(n, k)
 
 
 def paired_bootstrap(a: dict[str, float], b: dict[str, float], families: dict[str, str],
@@ -41,7 +50,21 @@ def paired_bootstrap(a: dict[str, float], b: dict[str, float], families: dict[st
     #    (có hoàn lại); trung bình mọi delta đã rút -> một giá trị của vòng.
     # 5. Sắp các giá trị vòng; lo, hi = phần tử thứ ceil(p * iters) - 1, p = 0.025 và 0.975.
     # 6. return (trung bình delta gốc, lo, hi)
-    raise NotImplementedError("TODO CP4: paired_bootstrap")
+    if (not all(isinstance(d, dict) for d in (a, b, families)) or not a or a.keys() != b.keys()
+            or a.keys() != families.keys() or type(iters) is not int or iters <= 0 or type(seed) is not int):
+        raise ValueError("Invalid paired sample or bootstrap parameters")
+    if not all(isinstance(i, str) and i and isinstance(families[i], str) and families[i]
+               and finite(a[i]) and finite(b[i]) for i in a):
+        raise ValueError("Invalid paired observation")
+    groups = defaultdict(list)
+    for task in sorted(a):
+        groups[families[task]].append(a[task] - b[task])
+    strata = [groups[f] for f in sorted(groups)]
+    rng = random.Random(seed)
+    means = sorted(fmean(group[rng.randrange(len(group))] for group in strata for _ in group)
+                   for _ in range(iters))
+    return (fmean(x for group in strata for x in group),
+            means[math.ceil(.025 * iters) - 1], means[math.ceil(.975 * iters) - 1])
 
 
 def summarize(rows: list[dict], k_list=(1, 4)) -> dict:
@@ -68,4 +91,43 @@ def summarize(rows: list[dict], k_list=(1, 4)) -> dict:
     #                   trung bình pass_at_k(n, c, k) trên các id
     #        greedy_accuracy: trung bình correct trên các dòng greedy
     #        format_rate, truncation_rate, mean_length: trung bình trên mọi dòng
-    raise NotImplementedError("TODO CP4: summarize")
+    if (not isinstance(rows, list) or not isinstance(k_list, (tuple, list))
+            or any(type(k) is not int or k < 1 for k in k_list) or len(set(k_list)) != len(k_list)):
+        raise ValueError("Invalid summary arguments")
+    groups = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        if (not isinstance(row, dict)
+                or not all(isinstance(row.get(key), str) and row[key] for key in ("checkpoint", "family", "id"))
+                or not all(type(row.get(key)) is bool for key in ("greedy", "formatted", "truncated"))
+                or not all(type(row.get(key)) is int and row[key] >= 0 for key in ("sample_idx", "length", "correct"))
+                or row["correct"] > 1):
+            raise ValueError("Invalid evaluation row")
+        groups[row["checkpoint"]][row["id"]].append(row)
+
+    def summary(tasks):
+        samples = [row for task in tasks for row in task]
+        stats = {}
+        for k in k_list:
+            scores = []
+            for task in tasks:
+                regular = [r["correct"] for r in task if not r["greedy"]]
+                scores.append(pass_at_k(len(regular), sum(regular), k))
+            stats[f"pass_at_{k}"] = fmean(scores)
+        return dict(stats, greedy_accuracy=fmean(r["correct"] for r in samples if r["greedy"]),
+                    format_rate=fmean(r["formatted"] for r in samples),
+                    truncation_rate=fmean(r["truncated"] for r in samples),
+                    mean_length=fmean(r["length"] for r in samples))
+
+    result = {}
+    for checkpoint in sorted(groups):
+        tasks = list(groups[checkpoint].values())
+        families = defaultdict(list)
+        for task in tasks:
+            family = task[0]["family"]
+            if (len(task) < 2 or sum(r["greedy"] for r in task) != 1 or any(r["family"] != family for r in task)
+                    or len({r["sample_idx"] for r in task}) != len(task)):
+                raise ValueError("Inconsistent evaluation samples")
+            families[family].append(task)
+        result[checkpoint] = summary(tasks)
+        result[checkpoint]["by_family"] = {f: summary(families[f]) for f in sorted(families)}
+    return result
